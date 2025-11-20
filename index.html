@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Quantum Link</title>
+    
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="manifest.json">
+    
+    <!-- Mobile Meta -->
+    <meta name="theme-color" content="#000000">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+    <!-- Tailwind & React -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide-react@latest"></script>
+
+    <!-- Firebase COMPAT (Required for direct HTML usage) -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+
+    <style>
+        body { background-color: #000; color: #0ff; font-family: 'Courier New', monospace; overflow: hidden; touch-action: manipulation; }
+        .scanline { background: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0) 50%, rgba(0,0,0,0.2) 50%, rgba(0,0,0,0.2)); background-size: 100% 4px; pointer-events: none; position: fixed; inset: 0; z-index: 50; opacity: 0.15; }
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-thumb { background: #005f5f; border-radius: 2px; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        const { Mic, Send, Volume2, VolumeX, Lock, Zap, Settings, Terminal } = lucideReact;
+
+        // --- SETUP COMPONENT (Handles the missing config) ---
+        const SetupScreen = ({ onSave }) => {
+            const [configInput, setConfigInput] = useState('');
+            const [error, setError] = useState('');
+
+            const handleSave = () => {
+                try {
+                    // Try to parse to ensure it's valid JSON
+                    const parsed = JSON.parse(configInput);
+                    if(!parsed.apiKey || !parsed.projectId) throw new Error("Invalid Config");
+                    onSave(parsed);
+                } catch (e) {
+                    setError("Invalid JSON. Please copy the whole object starting with { and ending with }");
+                }
+            };
+
+            return (
+                <div className="h-screen w-full flex flex-col items-center justify-center p-6 bg-black text-cyan-500 scanline">
+                    <div className="max-w-md w-full border border-cyan-800 p-6 bg-gray-900/80 backdrop-blur-sm rounded-lg">
+                        <div className="flex items-center mb-4 text-red-500">
+                            <Settings className="mr-2 animate-spin-slow" />
+                            <h1 className="text-xl font-bold tracking-widest">SYSTEM CONFIG</h1>
+                        </div>
+                        <p className="text-xs text-gray-400 mb-4">
+                            FIREBASE CONFIGURATION REQUIRED.<br/>
+                            Paste your web app config object below.
+                        </p>
+                        <textarea 
+                            value={configInput}
+                            onChange={(e) => setConfigInput(e.target.value)}
+                            placeholder='{ "apiKey": "...", "authDomain": "..." }'
+                            className="w-full h-40 bg-black border border-gray-700 text-xs font-mono p-2 text-green-400 mb-4 focus:border-cyan-500 focus:outline-none rounded"
+                        />
+                        {error && <p className="text-red-500 text-xs mb-4">{error}</p>}
+                        <button 
+                            onClick={handleSave}
+                            className="w-full bg-cyan-900/40 border border-cyan-500 text-cyan-400 py-3 font-bold hover:bg-cyan-500/20"
+                        >
+                            INITIALIZE SYSTEM
+                        </button>
+                        <div className="mt-4 text-[10px] text-gray-600">
+                            <p>HOW TO GET THIS:</p>
+                            <ol className="list-decimal ml-4 space-y-1">
+                                <li>Go to console.firebase.google.com</li>
+                                <li>Create Project -> Add Web App (&lt;/&gt;)</li>
+                                <li>Copy the `firebaseConfig` object</li>
+                            </ol>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- MAIN APP ---
+        const QuantumApp = () => {
+            const [config, setConfig] = useState(null);
+            const [ready, setReady] = useState(false);
+
+            // 1. Check for Config on Load
+            useEffect(() => {
+                const savedConfig = localStorage.getItem('quantum_firebase_config');
+                // Fallback for Chat Environment (If running in Preview)
+                const envConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+
+                if (savedConfig) {
+                    setConfig(JSON.parse(savedConfig));
+                } else if (envConfig) {
+                    setConfig(envConfig);
+                }
+            }, []);
+
+            // 2. Initialize Firebase when config is present
+            useEffect(() => {
+                if (config && !firebase.apps.length) {
+                    try {
+                        firebase.initializeApp(config);
+                        setReady(true);
+                    } catch (e) {
+                        console.error(e);
+                        localStorage.removeItem('quantum_firebase_config'); // Reset if bad
+                        alert("Config failed. Refreshing...");
+                        window.location.reload();
+                    }
+                } else if (config && firebase.apps.length) {
+                    setReady(true);
+                }
+            }, [config]);
+
+            const saveConfig = (newConfig) => {
+                localStorage.setItem('quantum_firebase_config', JSON.stringify(newConfig));
+                setConfig(newConfig);
+            };
+
+            if (!config) return <SetupScreen onSave={saveConfig} />;
+            if (!ready) return <div className="h-screen bg-black flex items-center justify-center text-cyan-500">BOOTING KERNEL...</div>;
+
+            return <EntanglementInterface />;
+        };
+
+        // --- THE ACTUAL INTERFACE ---
+        const EntanglementInterface = () => {
+            const [user, setUser] = useState(null);
+            const [code, setCode] = useState('');
+            const [connected, setConnected] = useState(false);
+            const [msgs, setMsgs] = useState([]);
+            const [txt, setTxt] = useState('');
+            const [voice, setVoice] = useState(false);
+            const [active, setActive] = useState(false);
+            const dummyRef = useRef();
+            const db = firebase.firestore();
+            const auth = firebase.auth();
+
+            useEffect(() => {
+                auth.onAuthStateChanged(u => {
+                    if(u) setUser(u);
+                    else auth.signInAnonymously().catch(e => console.error(e));
+                });
+            }, []);
+
+            useEffect(() => {
+                if(!user || !connected) return;
+                // Using a simpler collection path for user generated apps
+                const q = db.collection('quantum_link_messages').doc(code).collection('msgs').orderBy('ts', 'asc').limit(30);
+                
+                const unsub = q.onSnapshot(snap => {
+                    const data = snap.docs.map(d => d.data());
+                    if(data.length > msgs.length && data.length > 0) {
+                        const last = data[data.length-1];
+                        setActive(true); setTimeout(() => setActive(false), 500);
+                        if(voice && last.uid !== user.uid) {
+                            const u = new SpeechSynthesisUtterance(last.text);
+                            u.pitch = 0.8; u.rate = 1.2; 
+                            window.speechSynthesis.speak(u);
+                        }
+                    }
+                    setMsgs(data);
+                    setTimeout(() => dummyRef.current?.scrollIntoView({behavior:'smooth'}), 100);
+                });
+                return () => unsub();
+            }, [user, connected, msgs.length]);
+
+            const send = async (text) => {
+                if(!text.trim()) return;
+                setTxt('');
+                await db.collection('quantum_link_messages').doc(code).collection('msgs').add({
+                    text: text, uid: user.uid, ts: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            };
+
+            const listen = () => {
+                const S = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if(!S) return alert("Mic unavailable");
+                const r = new S();
+                r.lang = 'en-US';
+                r.start();
+                r.onresult = e => send(e.results[0][0].transcript);
+            };
+
+            if (!connected) {
+                return (
+                    <div className="h-screen flex flex-col items-center justify-center p-6 relative overflow-hidden">
+                        <div className="scanline"></div>
+                        <div className="bg-black/90 p-8 border border-cyan-500/40 shadow-[0_0_50px_rgba(0,255,255,0.15)] max-w-sm w-full text-center backdrop-blur relative z-10">
+                            <Zap className="w-12 h-12 text-cyan-400 mx-auto mb-4 animate-pulse" />
+                            <h1 className="text-2xl font-bold tracking-[0.3em] text-white mb-2">QUANTUM LINK</h1>
+                            <input type="text" value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="FREQUENCY CODE" className="w-full bg-transparent border-b-2 border-cyan-800 py-2 text-center text-xl text-cyan-300 tracking-widest mb-6 focus:border-cyan-400 focus:outline-none" />
+                            <button onClick={() => code.length > 1 && setConnected(true)} className="w-full bg-cyan-900/30 border border-cyan-500 text-cyan-400 py-3 font-bold hover:bg-cyan-500/20 transition-all">ESTABLISH LINK</button>
+                            <button onClick={() => {localStorage.removeItem('quantum_firebase_config'); window.location.reload()}} className="mt-6 text-[10px] text-gray-600 underline">RESET CONFIG</button>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="h-screen flex flex-col relative bg-black">
+                    <div className="scanline"></div>
+                    <div className="p-4 bg-gray-900/80 border-b border-cyan-900 flex justify-between items-center z-10">
+                        <span className="font-mono text-cyan-300 tracking-widest flex items-center gap-2"><div className={`w-2 h-2 rounded-full ${active ? 'bg-white' : 'bg-cyan-500'}`}/> {code}</span>
+                        <div className="flex gap-4">
+                            <button onClick={() => setVoice(!voice)} className={voice ? "text-cyan-400" : "text-gray-600"}><Volume2 /></button>
+                            <button onClick={() => setConnected(false)} className="text-red-500"><Lock size={18}/></button>
+                        </div>
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-4 space-y-4 z-0">
+                        {msgs.map((m, i) => (
+                            <div key={i} className={`flex ${m.uid === user?.uid ? 'justify-end' : 'justify-start'}`}>
+                                <div className={`max-w-[85%] p-3 border ${m.uid === user?.uid ? 'border-cyan-500/40 bg-cyan-900/20 text-cyan-100' : 'border-gray-800 bg-gray-900 text-gray-300'}`}>
+                                    <p className="font-mono text-sm">{m.text}</p>
+                                </div>
+                            </div>
+                        ))}
+                        <div ref={dummyRef}></div>
+                    </div>
+                    <div className="p-4 bg-gray-900 border-t border-cyan-900 z-20 pb-8 flex gap-2">
+                        <button onClick={listen} className="p-3 border border-red-900 text-red-500 hover:bg-red-900/20"><Mic /></button>
+                        <input value={txt} onChange={e => setTxt(e.target.value)} onKeyDown={e => e.key === 'Enter' && send(txt)} className="flex-1 bg-black border border-cyan-900 px-4 text-cyan-100 font-mono focus:border-cyan-500 focus:outline-none" placeholder="TRANSMIT..." />
+                        <button onClick={() => send(txt)} className="p-3 bg-cyan-900/20 border border-cyan-500 text-cyan-400"><Send /></button>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<QuantumApp />);
+    </script>
+</body>
+</html>
+
+
